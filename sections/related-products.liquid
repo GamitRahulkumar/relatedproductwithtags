@@ -1,0 +1,472 @@
+{{ 'component-card.css' | asset_url | stylesheet_tag }}
+{{ 'component-price.css' | asset_url | stylesheet_tag }}
+{{ 'section-related-products.css' | asset_url | stylesheet_tag }}
+
+{% if section.settings.image_shape == 'blob' %}
+  {{ 'mask-blobs.css' | asset_url | stylesheet_tag }}
+{%- endif -%}
+
+{%- style -%}
+  .section-{{ section.id }}-padding {
+    padding-top: {{ section.settings.padding_top | times: 0.75 | round: 0 }}px;
+    padding-bottom: {{ section.settings.padding_bottom | times: 0.75 | round: 0 }}px;
+  }
+
+  @media screen and (min-width: 750px) {
+    .section-{{ section.id }}-padding {
+      padding-top: {{ section.settings.padding_top }}px;
+      padding-bottom: {{ section.settings.padding_bottom }}px;
+    }
+  }
+{%- endstyle -%}
+
+{% assign current_tags = product.tags %}
+{% assign related_products = "" | split: "" %}
+
+{% for p in collections.all.products %}
+  {% if p.id != product.id %}
+    {% assign common_tags = p.tags | where: "name", current_tags %}
+    {% for t in current_tags %}
+      {% if p.tags contains t %}
+        {% assign related_products = related_products | push: p %}
+        {% break %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+{% endfor %}
+
+{%- comment -%}
+Remove duplicates and limit total for performance (optional)
+{%- endcomment -%}
+{% comment %}
+<div class="color-{{ section.settings.color_scheme }} gradient">
+  <product-recommendations
+    class="related-products page-width section-{{ section.id }}-padding isolate{% if settings.animations_reveal_on_scroll %} scroll-trigger animate--slide-in{% endif %}"
+    data-url="{{ routes.product_recommendations_url }}?limit={{ section.settings.products_to_show }}"
+    data-section-id="{{ section.id }}"
+    data-product-id="{{ product.id }}"
+  >
+    {% if recommendations.performed and recommendations.products_count > 0 %}
+      <h2 class="related-products__heading inline-richtext {{ section.settings.heading_size }}">
+        {{ section.settings.heading }}
+      </h2>
+      {% comment %}<ul
+        class="grid product-grid grid--{{ section.settings.columns_desktop }}-col-desktop grid--{{ section.settings.columns_mobile }}-col-tablet-down"
+        role="list"
+      >{% endcomment %}
+        <ul
+          data-id="{{ section.id }}"
+          class="grid product-grid  grid--{{ section.settings.columns_mobile }}-col-tablet-down grid--{{ section.settings.columns_desktop }}-col-desktop"
+          role="list"
+        >
+        {% assign skip_card_product_styles = false %}
+        {% for recommendation in recommendations.products %}
+          <li class="grid__item">
+            {% render 'card-product',
+              card_product: recommendation,
+              media_aspect_ratio: section.settings.image_ratio,
+              image_shape: section.settings.image_shape,
+              show_secondary_image: section.settings.show_secondary_image,
+              show_vendor: section.settings.show_vendor,
+              show_rating: section.settings.show_rating,
+              skip_styles: skip_card_product_styles
+            %}
+          </li>
+          {%- assign skip_card_product_styles = true -%}
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </product-recommendations>
+  {% if section.settings.image_shape == 'arch' %}
+    {% render 'mask-arch' %}
+  {%- endif -%}
+</div>
+{% endcomment %}
+
+
+{% comment %} 
+  A: Liquid to gather related product handles 
+  This step CANNOT be done purely in JavaScript without the Storefront API.
+  We will expose the product handles in a data attribute.
+{% endcomment %}
+{% assign related_handles = '' %}
+{% assign max_recommendations = 20 %} 
+{% assign current_product_handle = product.handle %}
+{% assign counter = 0 %}
+{% assign current_tags_string = product.tags | join: ',' %}
+
+{% for product_item in collections.all.products %}
+  {% unless product_item.handle == current_product_handle %}
+    {% assign shared_tag = false %}
+    {% for tag in product_item.tags %}
+      {% if current_tags_string contains tag %}
+        {% assign shared_tag = true %}
+        {% break %}
+      {% endif %}
+    {% endfor %}
+
+    {% if shared_tag %}
+      {% assign related_handles = related_handles | append: product_item.handle | append: ',' %}
+      {% assign counter = counter | plus: 1 %}
+      {% if counter >= max_recommendations %}
+        {% break %}
+      {% endif %}
+    {% endif %}
+  {% endunless %}
+{% endfor %}
+
+<div   
+  id="rotating-recommendations-container" 
+  class="grid product-grid  grid--{{ section.settings.columns_mobile }}-col-tablet-down grid--{{ section.settings.columns_desktop }}-col-desktop"
+  data-product-handles="{{ related_handles | join: ','}}"
+  data-current-product-id="{{ product.id }}"
+  data-limit="4"
+  style="min-height: 300px;">
+  <h3>You Might Also Like</h3>
+  
+</div>
+<script>
+  (function() {
+    const CONTAINER_ID = 'rotating-recommendations-container';
+    const ROTATION_HOURS = 1;
+    const COOKIE_PREFIX = 'reco_rot_';
+    
+    const container = document.getElementById(CONTAINER_ID);
+    if (!container) return;
+
+    const allHandlesString = container.dataset.productHandles;
+    const currentProductId = container.dataset.currentProductId;
+    const displayLimit = parseInt(container.dataset.limit) || 4;
+    
+    if (!allHandlesString) {
+      container.innerHTML = '<h3>No related products found.</h3>';
+      return;
+    }
+
+    const allHandles = allHandlesString.split(',').filter(h => h.length > 0);
+    const cookieName = COOKIE_PREFIX + currentProductId;
+    
+    // --- Utility Functions ---
+
+    /** Gets the value of a cookie by name. */
+    function getCookie(name) {
+      const value = `; ${document.cookie}`;
+      const parts = value.split(`; ${name}=`);
+      if (parts.length === 2) return parts.pop().split(';').shift();
+      return null;
+    }
+
+    /** Sets a cookie with an expiration time in hours. */
+    function setCookie(name, value, hours) {
+      const date = new Date();
+      //date.setTime(date.getTime() + (hours * 60 * 60 * 1000));
+      date.setTime(date.getTime() + ( 1 * 60 * 1000));
+      const expires = 'expires=' + date.toUTCString();
+      document.cookie = `${name}=${value};${expires};path=/;samesite=lax`;
+    }
+
+    /** Shuffles an array and returns a subset of a specified count. */
+    function shuffleAndSelect(array, count) {
+      // Fisher-Yates shuffle
+      for (let i = array.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [array[i], array[j]] = [array[j], array[i]];
+      }
+      return array.slice(0, count);
+    }
+    
+    /** Fetches and renders the product cards for the selected handles. */
+    function renderProducts(handles) {
+      if (handles.length === 0) {
+        container.innerHTML = '<h3>No current recommendations.</h3>';
+        return;
+      }
+
+      handles.forEach(handle => {
+        const url = `${window.location.origin}/products/${handle}?section_id=ajax-product-card-renderer`;
+
+        fetch(url)
+        .then(res => {
+          if (!res.ok) throw new Error('Network error');
+          return res.text();
+        })
+        .then(htmlText => {
+          const html = new DOMParser().parseFromString(htmlText, 'text/html');
+          const section = html.querySelector(`.ajax-product-card`);
+          console.log( section );
+          if (section) {
+            container.append(section);
+          } else {
+            container.insertAdjacentHTML('beforeend', `<div>Failed to load ${handle}</div>`);
+          }
+        })
+        .catch(err => {
+          console.error('❌ Error fetching product', handle, err);
+        });
+
+      })
+      return;
+
+      const handlesQuery = handles.join(',');
+      const url = `${window.location.origin}/?section_id=ajax-product-card-renderer&product_handles=${handlesQuery}`;
+      // 1. Create the AJAX URL to fetch rendered product cards.
+      // This URL uses the "product_url" filter to pass multiple handles and tells Shopify 
+      // to render the snippet 'product-card' for each.
+      // NOTE: This requires your theme to have a 'product-card' snippet for rendering.
+      console.log( handles );  
+     // const url = `${window.location.origin}/products/${handles}?section_id=ajax-product-card-renderer`;
+      console.log(url);
+      // 2. Fetch the HTML
+
+      const fetchPromises = handles.map(handle => {
+        const url = `${window.location.origin}/products/${handle}?section_id=ajax-product-card-renderer`;
+      
+        fetch(url)
+          .then(response => {
+            if (!response.ok) {
+              throw new Error('Network response was not ok');
+            }
+            return response.text();
+          })
+          .then(html => {
+            console.log(url);
+            // Replace the loading message with the fetched HTML
+            container.innerHTML = `
+              <h3>You Might Also Like</h3>
+              <div class="product-recommendations-grid">
+                ${html}
+              </div>
+            `;
+            // You might need to re-initialize any theme-specific JS here (e.g., carousel)
+            // Theme.initProductCards(); 
+          })
+          .catch(error => {
+            console.error('Error fetching product recommendations:', error);
+            container.innerHTML = '<h3>Failed to load recommendations.</h3>';
+          });
+      })
+    }
+
+    // --- Main Execution Logic ---
+    let selectedHandles;
+    const existingCookie = getCookie(cookieName);
+
+    if (existingCookie) {
+      // Cookie exists: Use the same set of products for 72 hours
+      selectedHandles = existingCookie.split(',').filter(h => h.length > 0);
+    } else {
+      // Cookie is missing/expired: Generate a new set
+      selectedHandles = shuffleAndSelect(allHandles, displayLimit);
+      
+      // Save the new set of handles in a cookie expiring in 72 hours
+      if (selectedHandles.length > 0) {
+        setCookie(cookieName, selectedHandles.join(','), ROTATION_HOURS);
+      }
+    }
+    
+    // Render the final selected products
+    renderProducts(selectedHandles);
+
+  })();
+</script>
+
+{% schema %}
+{
+  "name": "t:sections.related-products.name",
+  "tag": "section",
+  "class": "section",
+  "settings": [
+    {
+      "type": "paragraph",
+      "content": "t:sections.related-products.settings.paragraph__1.content"
+    },
+    {
+      "type": "inline_richtext",
+      "id": "heading",
+      "default": "t:sections.related-products.settings.paragraph__1.default",
+      "label": "t:sections.related-products.settings.heading.label"
+    },
+    {
+      "type": "select",
+      "id": "heading_size",
+      "options": [
+        {
+          "value": "h2",
+          "label": "t:sections.all.heading_size.options__1.label"
+        },
+        {
+          "value": "h1",
+          "label": "t:sections.all.heading_size.options__2.label"
+        },
+        {
+          "value": "h0",
+          "label": "t:sections.all.heading_size.options__3.label"
+        },
+        {
+          "value": "hxl",
+          "label": "t:sections.all.heading_size.options__4.label"
+        },
+        {
+          "value": "hxxl",
+          "label": "t:sections.all.heading_size.options__5.label"
+        }
+      ],
+      "default": "h1",
+      "label": "t:sections.all.heading_size.label"
+    },
+    {
+      "type": "range",
+      "id": "products_to_show",
+      "min": 2,
+      "max": 10,
+      "step": 1,
+      "default": 4,
+      "label": "t:sections.related-products.settings.products_to_show.label"
+    },
+    {
+      "type": "range",
+      "id": "columns_desktop",
+      "min": 1,
+      "max": 6,
+      "step": 1,
+      "default": 4,
+      "label": "t:sections.related-products.settings.columns_desktop.label"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "t:sections.all.colors.label",
+      "info": "t:sections.all.colors.has_cards_info",
+      "default": "scheme-1"
+    },
+    {
+      "type": "header",
+      "content": "t:sections.related-products.settings.header__2.content"
+    },
+    {
+      "type": "select",
+      "id": "image_ratio",
+      "options": [
+        {
+          "value": "adapt",
+          "label": "t:sections.related-products.settings.image_ratio.options__1.label"
+        },
+        {
+          "value": "portrait",
+          "label": "t:sections.related-products.settings.image_ratio.options__2.label"
+        },
+        {
+          "value": "square",
+          "label": "t:sections.related-products.settings.image_ratio.options__3.label"
+        }
+      ],
+      "default": "adapt",
+      "label": "t:sections.related-products.settings.image_ratio.label"
+    },
+    {
+      "type": "select",
+      "id": "image_shape",
+      "options": [
+        {
+          "value": "default",
+          "label": "t:sections.all.image_shape.options__1.label"
+        },
+        {
+          "value": "arch",
+          "label": "t:sections.all.image_shape.options__2.label"
+        },
+        {
+          "value": "blob",
+          "label": "t:sections.all.image_shape.options__3.label"
+        },
+        {
+          "value": "chevronleft",
+          "label": "t:sections.all.image_shape.options__4.label"
+        },
+        {
+          "value": "chevronright",
+          "label": "t:sections.all.image_shape.options__5.label"
+        },
+        {
+          "value": "diamond",
+          "label": "t:sections.all.image_shape.options__6.label"
+        },
+        {
+          "value": "parallelogram",
+          "label": "t:sections.all.image_shape.options__7.label"
+        },
+        {
+          "value": "round",
+          "label": "t:sections.all.image_shape.options__8.label"
+        }
+      ],
+      "default": "default",
+      "label": "t:sections.all.image_shape.label",
+      "info": "t:sections.all.image_shape.info"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_secondary_image",
+      "default": false,
+      "label": "t:sections.related-products.settings.show_secondary_image.label"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_vendor",
+      "default": false,
+      "label": "t:sections.related-products.settings.show_vendor.label"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_rating",
+      "default": false,
+      "label": "t:sections.related-products.settings.show_rating.label",
+      "info": "t:sections.related-products.settings.show_rating.info"
+    },
+    {
+      "type": "header",
+      "content": "t:sections.related-products.settings.header_mobile.content"
+    },
+    {
+      "type": "select",
+      "id": "columns_mobile",
+      "default": "2",
+      "label": "t:sections.related-products.settings.columns_mobile.label",
+      "options": [
+        {
+          "value": "1",
+          "label": "t:sections.related-products.settings.columns_mobile.options__1.label"
+        },
+        {
+          "value": "2",
+          "label": "t:sections.related-products.settings.columns_mobile.options__2.label"
+        }
+      ]
+    },
+    {
+      "type": "header",
+      "content": "t:sections.all.padding.section_padding_heading"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "min": 0,
+      "max": 100,
+      "step": 4,
+      "unit": "px",
+      "label": "t:sections.all.padding.padding_top",
+      "default": 36
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "min": 0,
+      "max": 100,
+      "step": 4,
+      "unit": "px",
+      "label": "t:sections.all.padding.padding_bottom",
+      "default": 36
+    }
+  ]
+}
+{% endschema %}

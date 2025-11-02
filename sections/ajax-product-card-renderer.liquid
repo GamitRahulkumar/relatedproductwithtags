@@ -1,0 +1,63 @@
+{% comment %}
+  This section is only for AJAX fetching of product cards based on handles.
+  It relies on the 'product_handles' parameter passed in the URL.
+{% endcomment %}
+{% comment %}
+This section is used for Ajax requests to render a single product card.
+It expects to be called like:
+  /products/product-handle?section_id=ajax-product-card-renderer
+{% endcomment %}
+
+<div class="ajax-product-card">
+  <a href="{{ product.url }}" class="ajax-product-link">
+    {% if product.featured_image %}
+      <img 
+        src="{{ product.featured_image | img_url: '400x' }}" 
+        alt="{{ product.featured_image.alt | escape }}" 
+        class="ajax-product-image"
+      >
+    {% endif %}
+
+    <h4 class="ajax-product-title">{{ product.title }}</h4>
+    <p class="ajax-product-price">{{ product.price | money }}</p>
+  </a>
+</div>
+
+<style>
+  .ajax-product-card {
+    text-align: center;
+    border: 1px solid #eee;
+    padding: 15px;
+    border-radius: 8px;
+    background: #fff;
+    transition: box-shadow 0.2s ease;
+  }
+  .ajax-product-card:hover {
+    box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+  }
+  .ajax-product-image {
+    max-width: 100%;
+    height: auto;
+    border-radius: 6px;
+    margin-bottom: 10px;
+  }
+  .ajax-product-title {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 0 0 5px;
+    color: #222;
+  }
+  .ajax-product-price {
+    color: #333;
+    font-size: 14px;
+    margin: 0;
+  }
+</style>
+
+
+{% schema %}
+{
+  "name": "AJAX Product Card",
+  "settings": []
+}
+{% endschema %}
